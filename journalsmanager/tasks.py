@@ -1090,7 +1090,7 @@ def task_delete_masterid(masterid):
 
 def task_load_ads_citation_rank_from_json():
     try:
-        citation_rank = utils.read_autocomplete()
+        citation_rank = read_autocomplete()
         ranked_pubs = citation_rank.get("data", [])
         if ranked_pubs:
             with app.session_scope() as session:
