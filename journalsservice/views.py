@@ -26,7 +26,7 @@ def sort_journals(results):
         
         for pt in pubtypeOrder:
             for rt in reftypeOrder:
-                sorted_journals.extend([j for j in results if (j.get("pubtype","") == pt and j.get("refereed","") == rt)]
+                sorted_journals.extend([j for j in results if (j.get("pubtype","") == pt and j.get("refereed","") == rt)])
                 #for j in results:
                 #    if j.get("pubtype","") == pt and j.get("refereed","") == rt:
                 #        sorted_journals.append(j)
