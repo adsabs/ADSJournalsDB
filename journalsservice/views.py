@@ -42,6 +42,8 @@ def sort_journals(results):
             if j.get("refereed", None):
                 del j["refereed"]
         new_sorted = sorted(sorted_journals, key=lambda d: d["rank"])
+
+        unsorted_journals = []
         for pt in pubtypeOrder:
             for rt in reftypeOrder:
                 unsorted_journals.extend([j for j in unranked if (j.get("pubtype","") == pt and j.get("refereed","") == rt)])
@@ -51,11 +53,9 @@ def sort_journals(results):
             if j.get("refereed", None):
                 del j["refereed"]
         new_sorted.extend(unsorted_journals)
-        
-
         return new_sorted
-    except:
-        return results
+    except Exception as err:
+        return {"error": "%s" % err}
 
 class Summary(Resource):
 
