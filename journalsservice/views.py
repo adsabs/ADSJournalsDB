@@ -23,22 +23,37 @@ def sort_journals(results):
         sorted_journals = []
         pubtypeOrder = ["Journal","Conf. Proc.","Other"]
         reftypeOrder = ["yes","partial","no","na"]
+
+        ranked = [j for j in results if j.get("rank", None) is not None]
+        unranked = [j for j in results if j.get("rank", None) is None]
         
         for pt in pubtypeOrder:
             for rt in reftypeOrder:
-                sorted_journals.extend([j for j in results if (j.get("pubtype","") == pt and j.get("refereed","") == rt)])
+                sorted_journals.extend([j for j in ranked if (j.get("pubtype","") == pt and j.get("refereed","") == rt)])
                 #for j in results:
                 #    if j.get("pubtype","") == pt and j.get("refereed","") == rt:
                 #        sorted_journals.append(j)
-        for j in results:
-            if j.get("pubtype","") not in pubtypeOrder:
-                sorted_journals.append(j)
+        #for j in results:
+        #    if j.get("pubtype","") not in pubtypeOrder:
+        #        sorted_journals.append(j)
         for j in sorted_journals:
             if j.get("pubtype", None):
                 del j["pubtype"]
             if j.get("refereed", None):
                 del j["refereed"]
-        return sorted_journals
+        new_sorted = sorted(sorted_journals, key=lambda d: d["rank"])
+        for pt in pubtypeOrder:
+            for rt in reftypeOrder:
+                unsorted_journals.extend([j for j in unranked if (j.get("pubtype","") == pt and j.get("refereed","") == rt)])
+        for j in unsorted_journals:
+            if j.get("pubtype", None):
+                del j["pubtype"]
+            if j.get("refereed", None):
+                del j["refereed"]
+        new_sorted.extend(unsorted_journals)
+        
+
+        return new_sorted
     except:
         return results
 
@@ -120,8 +135,6 @@ class Journal(Resource):
                         dat_master = session.query(JournalsMaster).filter_by(masterid=mid).first()
                         journal_list.append({"bibstem": dat_master.bibstem, "name": dat_master.journal_name, "pubtype": dat_master.pubtype, "refereed": dat_master.refereed, "rank": dat_master.citation_rank})
                 journal_list = sort_journals(journal_list)
-                newlist = sorted(journal_list, key=lambda d: d["rank"])
-                journal_list = newlist
             except Exception as err:
                 return {'Error': 'Journal search failed',
                         'Error Info': str(err)}, 500
