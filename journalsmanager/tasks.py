@@ -1090,27 +1090,21 @@ def task_delete_masterid(masterid):
 
 def task_load_ads_citation_rank_from_json():
     try:
-        citation_json_file = config.get("JOURNALS_AUTOCOMPLETE_FILE", None)
-        citation_rank = {}
-        if citation_json_file and os.path.exists(citation_json_file):
-            with open(citation_json_file, "r") as fc:
-                citation_rank = json.load(fc)
-            ranked_pubs = citation_rank.get("data", [])
-            if ranked_pubs:
-                with app.session_scope() as session:
-                    irank = 1
-                    for pub in ranked_pubs:
-                        bibstem = pub.get("value", None)
-                        if bibstem:
-                            q = session.query(master).filter(master.bibstem==bibstem).all()
-                            if len(q) == 1:
-                                r = q[0]
-                                setattr(r, "citation_rank", irank)
-                                session.commit()
-                            else:
-                                logger.warn("You have multiple rows in master with bibstem %s!" % bibstem)
-                            irank += 1
-        else:
-            raise Exception("No filename found for ADS citation metrics")
+        citation_rank = utils.read_autocomplete()
+        ranked_pubs = citation_rank.get("data", [])
+        if ranked_pubs:
+            with app.session_scope() as session:
+                irank = 1
+                for pub in ranked_pubs:
+                    bibstem = pub.get("value", None)
+                    if bibstem:
+                        q = session.query(master).filter(master.bibstem==bibstem).all()
+                        if len(q) == 1:
+                            r = q[0]
+                            setattr(r, "citation_rank", irank)
+                            session.commit()
+                        else:
+                            logger.warn("You have multiple rows in master with bibstem %s!" % bibstem)
+                        irank += 1
     except Exception as err:
         logger.error("Unable to load ADS Citation metrics: %s" % err)
