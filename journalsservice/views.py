@@ -23,11 +23,13 @@ def sort_journals(results):
         sorted_journals = []
         pubtypeOrder = ["Journal","Conf. Proc.","Other"]
         reftypeOrder = ["yes","partial","no","na"]
+        
         for pt in pubtypeOrder:
             for rt in reftypeOrder:
-                for j in results:
-                    if j.get("pubtype","") == pt and j.get("refereed","") == rt:
-                        sorted_journals.append(j)
+                sorted_journals.extend([j for j in results if (j.get("pubtype","") == pt and j.get("refereed","") == rt)]
+                #for j in results:
+                #    if j.get("pubtype","") == pt and j.get("refereed","") == rt:
+                #        sorted_journals.append(j)
         for j in results:
             if j.get("pubtype","") not in pubtypeOrder:
                 sorted_journals.append(j)
@@ -116,8 +118,10 @@ class Journal(Resource):
                     rec_found = list(set(rec_found))
                     for mid in rec_found:
                         dat_master = session.query(JournalsMaster).filter_by(masterid=mid).first()
-                        journal_list.append({"bibstem": dat_master.bibstem, "name": dat_master.journal_name, "pubtype": dat_master.pubtype, "refereed": dat_master.refereed})
+                        journal_list.append({"bibstem": dat_master.bibstem, "name": dat_master.journal_name, "pubtype": dat_master.pubtype, "refereed": dat_master.refereed, "rank": dat_master.citation_rank})
                 journal_list = sort_journals(journal_list)
+                newlist = sorted(journal_list, key=lambda d: d["rank"])
+                journal_list = newlist
             except Exception as err:
                 return {'Error': 'Journal search failed',
                         'Error Info': str(err)}, 500
