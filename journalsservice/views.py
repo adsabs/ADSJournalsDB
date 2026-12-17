@@ -40,12 +40,9 @@ def sort_journals(results):
         new_sorted.extend(unsorted_journals)
 
         for j in new_sorted:
-            if j.get("pubtype", None):
-                del j["pubtype"]
-            if j.get("refereed", None):
-                del j["refereed"]
-            if j.get("rank", None):
-                del j["rank"]
+            del j["pubtype"]
+            del j["refereed"]
+            del j["rank"]
         return new_sorted
     except Exception as err:
         return {"error": "%s" % err}
