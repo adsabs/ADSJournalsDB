@@ -1090,7 +1090,7 @@ def task_delete_masterid(masterid):
 
 def task_load_ads_citation_rank_from_json():
     try:
-        citation_json_file = conf.get("JOURNALS_AUTOCOMPLETE_FILE", None)
+        citation_json_file = config.get("JOURNALS_AUTOCOMPLETE_FILE", None)
         citation_rank = {}
         if citation_json_file and os.path.exists(citation_json_file):
             with open(citation_json_file, "r") as fc:

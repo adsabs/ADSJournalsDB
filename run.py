@@ -110,6 +110,13 @@ def get_arguments():
                         default=False,
                         help='Abandon all active sheet exports (use with caution -- this will abort **ALL** sheets currently being edited!)')
 
+    parser.add_argument('-rc',
+                        '--rank-citation',
+                        dest='cit_rank',
+                        action='store_true',
+                        default=False,
+                        help='Load citation rank based on ADS citation metrics')
+
     args = parser.parse_args()
     return args
 
@@ -351,6 +358,8 @@ def main():
     elif args.cancelxo:
         tasks.task_cancel_checkout(args.cancelxo)
 
+    elif args.cit_rank:
+        tasks.task_load_ads_citation_rank_from_json()
     else:
         # These do require masterdict
         try:
