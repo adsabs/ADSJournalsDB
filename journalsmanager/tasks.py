@@ -541,7 +541,7 @@ def task_export_table_data(tablename, results):
             elif tablename == 'idents':
                 csvout.writerow(('identid','bibstem','id_type','id_value'))
                 if not results:
-                    results = session.query(idents.identid, master.bibstem, idents.id_type, idents.id_value).join(master, idents.masterid == master.masterid).order_by(master..asc()).all()
+                    results = session.query(idents.identid, master.bibstem, idents.id_type, idents.id_value).join(master, idents.masterid == master.masterid).order_by(master.bibstem.asc()).all()
 
             elif tablename == 'abbrevs':
                 csvout.writerow(('abbrevid','bibstem','abbreviation','canonical'))
