@@ -237,10 +237,13 @@ def export_to_autocomplete(rows):
         if data:
             sorted_data = sorted(data, key=itemgetter('rank'), reverse=True)
 
-        # remove rank entirely, and remove trailing dots from bibstem
+        # convert rank score to an ordinal count, and remove trailing dots 
+        # from bibstem
+        rank_int = 1
         for d in sorted_data:
-            del d['rank']
+            d['rank'] = rank_int
             d['value'] = d['value'].rstrip('.')
+            rank_int += 1
 
         result = {'data': sorted_data}
         bib2name_file = JDB_DATA_DIR + '/' + config.get('JOURNALS_AUTOCOMPLETE_FILE', 'error.file')
@@ -253,6 +256,16 @@ def export_to_autocomplete(rows):
 
     except Exception as err:
         raise AutocompleteExportException("Unable to export autocomplete json: %s" % err)
+
+def read_autocomplete():
+    try:
+        autocomplete_json = {}
+        ac_file = JDB_DATA_DIR + '/' + config.get('JOURNALS_AUTOCOMPLETE_FILE', 'error.file')
+        with open(ac_file, "r") as fj:
+            autocomplete_json = json.load(fj)
+        return autocomplete_json
+    except Exception as err:
+        raise AutocompleteReadException("Unable to load autocomplete data from json: %s" % err)
 
 
 def read_abbreviations_list():

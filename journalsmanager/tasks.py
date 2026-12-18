@@ -151,13 +151,24 @@ def task_export_classic_files():
             logger.error("Problem exporting ISSNs to files: %s" % err)
 
     # Publishers
+    done_publisher=set()
     with app.session_scope() as session:
-        result = session.query(master.bibstem, titlehistory.publisherid, publisher.pubabbrev).join(master, titlehistory.masterid == master.masterid).join(publisher, titlehistory.publisherid == publisher.publisherid).all()
+        result = (session.query(master.bibstem, publisher.pubabbrev, publisher.pubfullname)
+                  .select_from(titlehistory)
+                  .join(master, titlehistory.masterid == master.masterid)
+                  .outerjoin(publisher, titlehistory.publisherid == publisher.publisherid)
+                  .order_by(master.bibstem.asc())
+                  .order_by(titlehistory.year_end.desc().nulls_first())
+                  .all())
         rows = []
         for r in result:
-            (bibstem, pubid, pubabbrev) = r
+            (bibstem, pubabbrev, pubfullname) = r
             bibstem = bibstem.ljust(5, '.')
-            rows.append({'bibstem': bibstem, 'publisher': pubabbrev})
+            if bibstem not in done_publisher:
+                rows.append({'bibstem': bibstem,
+                             'publisher': pubabbrev or '',
+                             'pubfullname': pubfullname or ''})
+                done_publisher.add(bibstem)
         try:
             result_publisher = export_publishers(rows)
         except Exception as err:
@@ -355,16 +366,98 @@ def task_db_get_bibstem_masterid():
 
 @app.task(queue='load-datafiles')
 def task_db_get_publisherid():
+    # pubabbrev is not a unique column, so abbreviations that map to more
+    # than one publisherid are left out rather than resolved arbitrarily.
     dictionary = {}
+    ambiguous = set()
     with app.session_scope() as session:
         try:
             for record in session.query(publisher.publisherid,
                                         publisher.pubabbrev):
-                dictionary[publisher.pubabbrev] = publisher.publisherid
+                if not record.pubabbrev:
+                    continue
+                if record.pubabbrev in dictionary and dictionary[record.pubabbrev] != record.publisherid:
+                    ambiguous.add(record.pubabbrev)
+                dictionary[record.pubabbrev] = record.publisherid
         except Exception as err:
             logger.error("Failed to read publisher-publisherid dict from table publisher")
             raise DBReadException("Could not read from publisher: %s" % err)
+    for pubabbrev in ambiguous:
+        logger.warning("pubabbrev '%s' matches more than one publisherid; it will not be resolved" % pubabbrev)
+        dictionary.pop(pubabbrev, None)
     return dictionary
+
+@app.task(queue='load-datafiles')
+def task_db_get_journal_records(bibstems=None):
+    '''
+    Return a dict keyed by master.masterid that combines each journal's
+    master record with its rows from names, abbrevs, idents, titlehistory
+    (with publisher names in place of publisherid) and raster (with its
+    rastervol rows). Pass a list of bibstems to limit the result.
+
+    Each child table is read in its own query joined on master.masterid,
+    rather than in one big join, so that a journal with e.g. 3 names and
+    4 identifiers does not produce 12 duplicated rows.
+    '''
+    records = {}
+    with app.session_scope() as session:
+        try:
+            mq = session.query(master)
+            if bibstems:
+                mq = mq.filter(master.bibstem.in_(bibstems))
+            for m in mq.order_by(master.bibstem.asc()):
+                rec = m.toJSON()
+                rec['masterid'] = m.masterid
+                rec.update({'names': [], 'abbrevs': [], 'idents': [],
+                            'titlehistory': [], 'raster': []})
+                records[m.masterid] = rec
+            if not records:
+                return records
+            masterids = list(records.keys())
+
+            for (tablename, tabl) in [('names', names), ('abbrevs', abbrevs),
+                                      ('idents', idents)]:
+                rows = (session.query(tabl)
+                        .join(master, tabl.masterid == master.masterid)
+                        .filter(master.masterid.in_(masterids))
+                        .order_by(master.bibstem.asc()))
+                for r in rows:
+                    data = r.toJSON()
+                    if tablename == 'abbrevs':
+                        data['canonical'] = r.canonical
+                    records[r.masterid][tablename].append(data)
+
+            rows = (session.query(titlehistory, publisher.pubabbrev, publisher.pubfullname)
+                    .join(master, titlehistory.masterid == master.masterid)
+                    .outerjoin(publisher, titlehistory.publisherid == publisher.publisherid)
+                    .filter(master.masterid.in_(masterids))
+                    .order_by(master.bibstem.asc(), titlehistory.year_start.asc()))
+            for (th, pubabbrev, pubfullname) in rows:
+                data = th.toJSON()
+                data.pop('publisherid', None)
+                data['pubabbrev'] = pubabbrev
+                data['pubfullname'] = pubfullname
+                records[th.masterid]['titlehistory'].append(data)
+
+            rows = (session.query(raster, rastervol)
+                    .join(master, raster.masterid == master.masterid)
+                    .outerjoin(rastervol, raster.rasterid == rastervol.rasterid)
+                    .filter(master.masterid.in_(masterids))
+                    .order_by(master.bibstem.asc(), rastervol.rvolid.asc()))
+            raster_by_id = {}
+            for (ra, rv) in rows:
+                if ra.rasterid not in raster_by_id:
+                    data = ra.toJSON()
+                    data['rastervol'] = []
+                    raster_by_id[ra.rasterid] = data
+                    records[ra.masterid]['raster'].append(data)
+                if rv is not None:
+                    raster_by_id[ra.rasterid]['rastervol'].append(rv.toJSON())
+        except Exception as err:
+            logger.error("Failed to read combined journal records: %s" % err)
+            raise DBReadException("Could not read combined journal records: %s" % err)
+    return records
+
 
 @app.task(queue='load-datafiles')
 def task_db_clear_refsource():
@@ -439,22 +532,25 @@ def task_export_table_data(tablename, results):
             if tablename == 'master':
                 csvout.writerow(('masterid','bibstem','journal_name','primary_language','multilingual','defunct','pubtype','refereed','collection','completeness_fraction','notes','not_indexed','deprecated'))
                 if not results:
-                    results = session.query(master.masterid, master.bibstem, master.journal_name, master.primary_language, master.multilingual, master.defunct, master.pubtype, master.refereed, master.collection, master.completeness_fraction, master.notes, master.not_indexed, master.deprecated).order_by(master.masterid.asc()).all()
+                    results = session.query(master.masterid, master.bibstem, master.journal_name, master.primary_language, master.multilingual, master.defunct, master.pubtype, master.refereed, master.collection, master.completeness_fraction, master.notes, master.not_indexed, master.deprecated).order_by(master.bibstem.asc()).all()
 
+            # Child tables are exported with bibstem (and pubabbrev) in
+            # place of masterid (and publisherid); task_update_table
+            # resolves them back to ids on check-in.
             elif tablename == 'names':
                 csvout.writerow(('nameid','masterid','bibstem','name_english_translated','title_language','name_native_language','name_normalized'))
                 if not results:
-                    results = session.query(names.nameid, names.masterid, master.bibstem, names.name_english_translated, names.title_language, names.name_native_language, names.name_normalized).join(master, names.masterid == master.masterid).order_by(names.masterid.asc()).all()
+                    results = session.query(names.nameid, names.masterid, master.bibstem, names.name_english_translated, names.title_language, names.name_native_language, names.name_normalized).join(master, names.masterid == master.masterid).order_by(master.bibstem.asc()).all()
 
             elif tablename == 'idents':
-                csvout.writerow(('identid','masterid','bibstem','id_type','id_value'))
+                csvout.writerow(('identid','masterid', 'bibstem','id_type','id_value'))
                 if not results:
-                    results = session.query(idents.identid, idents.masterid, master.bibstem, idents.id_type, idents.id_value).join(master, idents.masterid == master.masterid).order_by(idents.masterid.asc()).all()
+                    results = session.query(idents.identid, idents.masterid, master.bibstem, idents.id_type, idents.id_value).join(master, idents.masterid == master.masterid).order_by(master.bibstem.asc()).all()
 
             elif tablename == 'abbrevs':
-                csvout.writerow(('abbrevid','masterid','bibstem','abbreviation','canonical'))
+                csvout.writerow(('abbrevid','masterid', 'bibstem','abbreviation','canonical'))
                 if not results:
-                    results = session.query(abbrevs.abbrevid, abbrevs.masterid, master.bibstem, abbrevs.abbreviation, abbrevs.canonical).join(master, abbrevs.masterid == master.masterid).order_by(abbrevs.masterid.asc()).all()
+                    results = session.query(abbrevs.abbrevid, abbrevs.masterid, master.bibstem, abbrevs.abbreviation, abbrevs.canonical).join(master, abbrevs.masterid == master.masterid).order_by(master.bibstem.asc()).all()
 
             elif tablename == 'publisher':
                 csvout.writerow(('publisherid','pubabbrev','pubaddress','pubcontact','puburl','pubextid','pubfullname', 'notes'))
@@ -462,9 +558,14 @@ def task_export_table_data(tablename, results):
                     results = session.query(publisher.publisherid, publisher.pubabbrev, publisher.pubaddress, publisher.pubcontact, publisher.puburl, publisher.pubextid, publisher.pubfullname, publisher.notes).order_by(publisher.publisherid.asc()).all()
 
             elif tablename == 'titlehistory':
-                csvout.writerow(('titlehistoryid','masterid','bibstem','year_start','year_end','vol_start','vol_end','publisherid','successor_bibstems','predecessor_bibstems','successor_issns','predecessor_issns','successor_codens','predecessor_codens','notes'))
+                csvout.writerow(('titlehistoryid','masterid','bibstem','year_start','year_end','vol_start','vol_end','pubabbrev','successor_bibstems','predecessor_bibstems','successor_issns','predecessor_issns','successor_codens','predecessor_codens','notes'))
                 if not results:
-                    results = session.query(titlehistory.titlehistoryid, titlehistory.masterid, master.bibstem, titlehistory.year_start, titlehistory.year_end, titlehistory.vol_start, titlehistory.vol_end, titlehistory.publisherid, titlehistory.successor_bibstems, titlehistory.predecessor_bibstems, titlehistory.successor_issns, titlehistory.predecessor_issns, titlehistory.successor_codens, titlehistory.predecessor_codens, titlehistory.notes).join(master, titlehistory.masterid == master.masterid).order_by(titlehistory.masterid.asc()).all()
+                    results = (session.query(titlehistory.titlehistoryid, titlehistory.masterid, master.bibstem, titlehistory.year_start, titlehistory.year_end, titlehistory.vol_start, titlehistory.vol_end, publisher.pubabbrev, titlehistory.successor_bibstems, titlehistory.predecessor_bibstems, titlehistory.successor_issns, titlehistory.predecessor_issns, titlehistory.successor_codens, titlehistory.predecessor_codens, titlehistory.notes)
+                               .select_from(titlehistory)
+                               .join(master, titlehistory.masterid == master.masterid)
+                               .outerjoin(publisher, titlehistory.publisherid == publisher.publisherid)
+                               .order_by(master.bibstem.asc())
+                               .all())
 
             else:
                 results = []
@@ -569,6 +670,84 @@ def task_checkin_table(tablename, masterdict, delete_flag=False):
             raise TableCheckinException("Error checking in table %s: %s" % (tablename, err))
 
 
+# Human-readable columns that appear in exported sheets in place of a foreign
+# key: {readable column: (key column, tables that use it)}.
+READABLE_KEYS = {'bibstem': ('masterid', ['names', 'abbrevs', 'idents', 'titlehistory', 'raster']),
+                 'pubabbrev': ('publisherid', ['titlehistory'])}
+
+
+def resolve_readable_keys(tablename, row, lookups):
+    '''
+    Return a copy of a checked-in row with readable values (bibstem,
+    pubabbrev) replaced by the keys they stand for (masterid, publisherid).
+    The readable value always wins over any id also present in the row.
+    A row without the readable column keeps whatever id it already has;
+    a readable column left blank clears the key; an unknown value raises
+    ResolveKeyException.
+    '''
+    resolved = dict(row)
+    for col, (keycol, tables) in READABLE_KEYS.items():
+        if tablename not in tables or col not in resolved:
+            continue
+        val = resolved.pop(col)
+        if val is None or val == '':
+            if keycol == 'masterid':
+                raise ResolveKeyException("Row in %s has no bibstem" % tablename)
+            resolved[keycol] = None
+            continue
+        val = str(val).strip()
+        keyval = lookups.get(col, {}).get(val, None)
+        if keyval is None:
+            raise ResolveKeyException("Unknown %s '%s' in table %s" % (col, val, tablename))
+        resolved[keycol] = keyval
+    return resolved
+
+
+# Tables where a checked-in row can be deleted by putting DELETE_MARKER in
+# one of its "*_value" or "notes" columns.
+DELETABLE_TABLES = ['idents', 'titlehistory']
+DELETE_MARKER = 'DELETE'
+
+
+def is_delete_request(tablename, row):
+    if tablename not in DELETABLE_TABLES:
+        return False
+    for k, v in row.items():
+        if (k == "notes" or k.endswith('_value')) and isinstance(v, str) and v.strip() == DELETE_MARKER:
+            return True
+    return False
+
+
+def delete_checkin_row(session, tablename, keyval, editid):
+    '''
+    Delete the row of tablename whose unique id is keyval, and write a copy
+    of it to the table's _hist table, in a single commit.  Returns True if
+    a row was deleted, False if no row has that id.
+    '''
+    t = TABLES[tablename]
+    tk = TABLE_UNIQID[tablename]
+    if keyval is None or keyval == '':
+        return False
+    q = session.query(t).filter(t.__table__.c[tk]==keyval).all()
+    if len(q) == 0:
+        return False
+    if len(q) > 1:
+        raise DeleteRowException("%s rows in %s have %s=%s" % (len(q), tablename, tk, keyval))
+    r = q[0]
+    try:
+        hist = TABLES[tablename + '_hist']()
+        for k in r.__table__.columns.keys():
+            setattr(hist, k, getattr(r, k))
+        setattr(hist, 'editid', editid)
+        session.add(hist)
+        session.delete(r)
+        session.commit()
+    except Exception as err:
+        session.rollback()
+        raise DeleteRowException("Could not delete %s %s=%s: %s" % (tablename, tk, keyval, err))
+    return True
+
+
 @app.task(queue='load-datafiles')
 def task_update_table(checkin, masterdict):
     try:
@@ -579,13 +758,39 @@ def task_update_table(checkin, masterdict):
         modify = list()
         discard = list()
         failure = list()
+        deleted = list()
         status = 'completed'
+        # lookups for turning readable sheet values back into keys
+        lookups = {'bibstem': masterdict or {}}
+        if tablename in READABLE_KEYS['pubabbrev'][1]:
+            lookups['pubabbrev'] = task_db_get_publisherid()
         # determine what's new and what's an update, and perform updates
         # as they're found
         t = TABLES[tablename]
         tk = TABLE_UNIQID[tablename]
         with app.session_scope() as session:
-            for row in checkin_data:
+            for sheet_row in checkin_data:
+                # keep the row as it came from the sheet, so that failed
+                # rows can be re-exported in the same column order
+                row = sheet_row
+                # rows marked for deletion only need their unique id
+                if is_delete_request(tablename, sheet_row):
+                    try:
+                        if delete_checkin_row(session, tablename, sheet_row.get(tk), editid):
+                            deleted.append(sheet_row)
+                        else:
+                            logger.warning("Row marked %s has no matching %s in %s; ignored" % (DELETE_MARKER, tk, tablename))
+                            discard.append(sheet_row)
+                    except DeleteRowException as err:
+                        logger.warning(err)
+                        failure.append(sheet_row)
+                    continue
+                try:
+                    row = resolve_readable_keys(tablename, sheet_row, lookups)
+                except ResolveKeyException as err:
+                    logger.warning("Cannot resolve row: %s" % err)
+                    failure.append(sheet_row)
+                    continue
                 keyval = row.get(tk, -1)
                 try:
                     q = session.query(t).filter(t.__table__.c[tk]==keyval).all()
@@ -619,7 +824,7 @@ def task_update_table(checkin, masterdict):
                                 logger.warning("Problem with row update: %s" % err)
                                 session.rollback()
                                 session.flush()
-                                failure.append(row)
+                                failure.append(sheet_row)
 
                             # insert the original record into modify list
                             # to be written to _hist
@@ -627,32 +832,25 @@ def task_update_table(checkin, masterdict):
                             discard.append(row)
                     elif len(q) == 0:
                         # this is what you want a new record to be
-                        create.append(row)
+                        create.append((sheet_row, row))
                     else:
                         # this means you have two or more records with the
                         # same key which should not happen unless you're
                         # adding a record to a table that already exists with
                         # the same key.
-                        failure.append(row)
+                        failure.append(sheet_row)
                 except Exception as err:
                     # something really fundamentally bad happened while
                     # handling this...
-                    failure.append(row)
+                    failure.append(sheet_row)
 
         # create new records
         # with app.session_scope() as session:
-            for r in create:
+            # (masterid/publisherid were already set from bibstem/pubabbrev
+            # by resolve_readable_keys)
+            for (sheet_row, r) in create:
                 try:
                     data = t()
-                    try:
-                        new_masterid = r['masterid']
-                        new_bibstem = r['bibstem']
-                        if masterdict[new_bibstem]:
-                            if r['masterid'] == '' or r['masterid'] == None:
-                                r['masterid'] = masterdict[new_bibstem]
-                    except Exception as noop:
-                        # masterid is not a key in this table, no worries
-                        pass
                     for k,v in r.items():
                         if v == '':
                             v = None
@@ -661,7 +859,7 @@ def task_update_table(checkin, masterdict):
                     session.commit()
                 except Exception as err:
                     logger.warning('problem with commit: %s' % err)
-                    failure.append(r)
+                    failure.append(sheet_row)
                     session.rollback()
                     session.flush()
 
@@ -682,7 +880,7 @@ def task_update_table(checkin, masterdict):
                     session.rollback()
                     session.flush()
 
-        logger.info('Total records from sheet: %s New; %s Updates; %s Ignored; %s Problematic' % (len(create), len(modify), len(discard), len(failure)))
+        logger.info('Total records from sheet: %s New; %s Updates; %s Deleted; %s Ignored; %s Problematic' % (len(create), len(modify), len(deleted), len(discard), len(failure)))
 
         # Finishing up: mark table as failed or completed, re-export failed
         # rows, and send messages to slack
@@ -726,7 +924,7 @@ def task_export_autocomplete_data():
     try:
         with app.session_scope() as session:
             result = session.query(master.bibstem, master.journal_name, names.name_english_translated, names.name_native_language, names.name_normalized).outerjoin(names, master.masterid == names.masterid).order_by(master.bibstem.asc()).all()
-            # result = session.query(master.bibstem,master.pubtype,master.refereed,master.journal_name).filter_by(not_indexed=False).order_by(master.masterid.asc()).all()
+            # result = session.query(master.bibstem,master.pubtype,master.refereed,master.journal_name).filter_by(not_indexed=False).order_by(master.bibstem.asc()).all()
             rows = []
             for r in result:
                 rows.append({'bibstem': r[0], 'name': r[1],
@@ -893,3 +1091,24 @@ def task_delete_masterid(masterid):
         if editid:
             task_setstatus(editid, "failed")
         raise Exception("Failed to delete masterid %s: %s" % (masterid, err))
+
+def task_load_ads_citation_rank_from_json():
+    try:
+        citation_rank = read_autocomplete()
+        ranked_pubs = citation_rank.get("data", [])
+        if ranked_pubs:
+            with app.session_scope() as session:
+                irank = 1
+                for pub in ranked_pubs:
+                    bibstem = pub.get("value", None)
+                    if bibstem:
+                        q = session.query(master).filter(master.bibstem==bibstem).all()
+                        if len(q) == 1:
+                            r = q[0]
+                            setattr(r, "citation_rank", irank)
+                            session.commit()
+                        else:
+                            logger.warn("You have multiple rows in master with bibstem %s!" % bibstem)
+                        irank += 1
+    except Exception as err:
+        logger.error("Unable to load ADS Citation metrics: %s" % err)

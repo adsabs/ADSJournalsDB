@@ -160,3 +160,11 @@ class FileOwnershipError(Exception):
 
 class LoadCompletenessDataException(Exception):
     pass
+
+
+class ResolveKeyException(Exception):
+    pass
+
+
+class DeleteRowException(Exception):
+    pass

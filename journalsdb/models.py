@@ -34,6 +34,7 @@ class JournalsMaster(Base):
     notes = Column(Text)
     not_indexed = Column(Boolean, nullable=False, default=False)
     deprecated = Column(Boolean, nullable=False, default=False)
+    citation_rank = Column(Integer, nullable=True)
     created = Column(UTCDateTime, default=get_date)
     updated = Column(UTCDateTime, onupdate=get_date)
 
@@ -56,7 +57,8 @@ class JournalsMaster(Base):
                 'completeness_details': completeness_details,
                 'notes': self.notes,
                 'not_indexed': self.not_indexed,
-                'deprecated': self.deprecated}
+                'deprecated': self.deprecated,
+                'citation_rank': self.citation_rank}
 
 
 class JournalsMasterHistory(Base):
@@ -79,6 +81,7 @@ class JournalsMasterHistory(Base):
     notes = Column(Text)
     not_indexed = Column(Boolean)
     deprecated = Column(Boolean)
+    citation_rank = Column(Integer)
     created = Column(UTCDateTime)
     updated = Column(UTCDateTime)
     superseded = Column(UTCDateTime, default=get_date)
