@@ -1,7 +1,7 @@
 #
 # journals database requirements
 #
-adsputils==1.5.5
+adsputils==1.5.17
 psycopg2-binary==2.9.3
 SQLAlchemy-Utils==0.38.2
 alembic==1.0.0
@@ -12,5 +12,5 @@ google-auth==1.30.0
 google-auth-httplib2==0.1.0
 google-auth-oauthlib==0.4.4
 googleapis-common-protos==1.52.0
-gspread==6.1.4
+gspread==6.2.1
 html5lib==1.1
