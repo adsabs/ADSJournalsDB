@@ -168,7 +168,7 @@ def task_export_classic_files():
                 rows.append({'bibstem': bibstem,
                              'publisher': pubabbrev or '',
                              'pubfullname': pubfullname or ''})
-                done_publisher.append(bibstem)
+                done_publisher.add(bibstem)
         try:
             result_publisher = export_publishers(rows)
         except Exception as err:
