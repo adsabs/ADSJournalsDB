@@ -151,20 +151,24 @@ def task_export_classic_files():
             logger.error("Problem exporting ISSNs to files: %s" % err)
 
     # Publishers
+    done_publisher=set()
     with app.session_scope() as session:
         result = (session.query(master.bibstem, publisher.pubabbrev, publisher.pubfullname)
                   .select_from(titlehistory)
                   .join(master, titlehistory.masterid == master.masterid)
                   .outerjoin(publisher, titlehistory.publisherid == publisher.publisherid)
                   .order_by(master.bibstem.asc())
+                  .order_by(titlehistory.year_end.desc().nulls_first())
                   .all())
         rows = []
         for r in result:
             (bibstem, pubabbrev, pubfullname) = r
             bibstem = bibstem.ljust(5, '.')
-            rows.append({'bibstem': bibstem,
-                         'publisher': pubabbrev or '',
-                         'pubfullname': pubfullname or ''})
+            if bibstem not in done_publisher:
+                rows.append({'bibstem': bibstem,
+                             'publisher': pubabbrev or '',
+                             'pubfullname': pubfullname or ''})
+                done_publisher.append(bibstem)
         try:
             result_publisher = export_publishers(rows)
         except Exception as err:
@@ -534,19 +538,19 @@ def task_export_table_data(tablename, results):
             # place of masterid (and publisherid); task_update_table
             # resolves them back to ids on check-in.
             elif tablename == 'names':
-                csvout.writerow(('nameid','bibstem','name_english_translated','title_language','name_native_language','name_normalized'))
+                csvout.writerow(('nameid','masterid','bibstem','name_english_translated','title_language','name_native_language','name_normalized'))
                 if not results:
-                    results = session.query(names.nameid, master.bibstem, names.name_english_translated, names.title_language, names.name_native_language, names.name_normalized).join(master, names.masterid == master.masterid).order_by(master.bibstem.asc()).all()
+                    results = session.query(names.nameid, names.masterid, master.bibstem, names.name_english_translated, names.title_language, names.name_native_language, names.name_normalized).join(master, names.masterid == master.masterid).order_by(master.bibstem.asc()).all()
 
             elif tablename == 'idents':
-                csvout.writerow(('identid','bibstem','id_type','id_value'))
+                csvout.writerow(('identid','masterid', 'bibstem','id_type','id_value'))
                 if not results:
-                    results = session.query(idents.identid, master.bibstem, idents.id_type, idents.id_value).join(master, idents.masterid == master.masterid).order_by(master.bibstem.asc()).all()
+                    results = session.query(idents.identid, idents.masterid, master.bibstem, idents.id_type, idents.id_value).join(master, idents.masterid == master.masterid).order_by(master.bibstem.asc()).all()
 
             elif tablename == 'abbrevs':
-                csvout.writerow(('abbrevid','bibstem','abbreviation','canonical'))
+                csvout.writerow(('abbrevid','masterid', 'bibstem','abbreviation','canonical'))
                 if not results:
-                    results = session.query(abbrevs.abbrevid, master.bibstem, abbrevs.abbreviation, abbrevs.canonical).join(master, abbrevs.masterid == master.masterid).order_by(master.bibstem.asc()).all()
+                    results = session.query(abbrevs.abbrevid, abbrevs.masterid, master.bibstem, abbrevs.abbreviation, abbrevs.canonical).join(master, abbrevs.masterid == master.masterid).order_by(master.bibstem.asc()).all()
 
             elif tablename == 'publisher':
                 csvout.writerow(('publisherid','pubabbrev','pubaddress','pubcontact','puburl','pubextid','pubfullname', 'notes'))
@@ -554,9 +558,9 @@ def task_export_table_data(tablename, results):
                     results = session.query(publisher.publisherid, publisher.pubabbrev, publisher.pubaddress, publisher.pubcontact, publisher.puburl, publisher.pubextid, publisher.pubfullname, publisher.notes).order_by(publisher.publisherid.asc()).all()
 
             elif tablename == 'titlehistory':
-                csvout.writerow(('titlehistoryid','bibstem','year_start','year_end','vol_start','vol_end','pubabbrev','successor_bibstems','predecessor_bibstems','successor_issns','predecessor_issns','successor_codens','predecessor_codens','notes'))
+                csvout.writerow(('titlehistoryid','masterid','bibstem','year_start','year_end','vol_start','vol_end','pubabbrev','successor_bibstems','predecessor_bibstems','successor_issns','predecessor_issns','successor_codens','predecessor_codens','notes'))
                 if not results:
-                    results = (session.query(titlehistory.titlehistoryid, master.bibstem, titlehistory.year_start, titlehistory.year_end, titlehistory.vol_start, titlehistory.vol_end, publisher.pubabbrev, titlehistory.successor_bibstems, titlehistory.predecessor_bibstems, titlehistory.successor_issns, titlehistory.predecessor_issns, titlehistory.successor_codens, titlehistory.predecessor_codens, titlehistory.notes)
+                    results = (session.query(titlehistory.titlehistoryid, titlehistory.masterid, master.bibstem, titlehistory.year_start, titlehistory.year_end, titlehistory.vol_start, titlehistory.vol_end, publisher.pubabbrev, titlehistory.successor_bibstems, titlehistory.predecessor_bibstems, titlehistory.successor_issns, titlehistory.predecessor_issns, titlehistory.successor_codens, titlehistory.predecessor_codens, titlehistory.notes)
                                .select_from(titlehistory)
                                .join(master, titlehistory.masterid == master.masterid)
                                .outerjoin(publisher, titlehistory.publisherid == publisher.publisherid)
