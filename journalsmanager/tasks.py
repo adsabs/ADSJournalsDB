@@ -704,8 +704,8 @@ def resolve_readable_keys(tablename, row, lookups):
 
 
 # Tables where a checked-in row can be deleted by putting DELETE_MARKER in
-# one of its "*_value" columns.
-DELETABLE_TABLES = ['idents']
+# one of its "*_value" or "notes" columns.
+DELETABLE_TABLES = ['idents', 'titlehistory']
 DELETE_MARKER = 'DELETE'
 
 
@@ -713,7 +713,7 @@ def is_delete_request(tablename, row):
     if tablename not in DELETABLE_TABLES:
         return False
     for k, v in row.items():
-        if k.endswith('_value') and isinstance(v, str) and v.strip() == DELETE_MARKER:
+        if (k == "notes" or k.endswith('_value')) and isinstance(v, str) and v.strip() == DELETE_MARKER:
             return True
     return False
 
